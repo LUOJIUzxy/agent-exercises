@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A2UI renderer</title>
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 24px; color: #1c1c1c; background: #f6f5f2; }
+  main { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 24px; align-items: start; }
+  .card { background: #fff; border: 1px solid #d9d6cf; border-radius: 10px; padding: 18px; }
+  .col { display: grid; gap: 12px; } .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  label { display: grid; gap: 4px; font-size: 13px; color: #555; }
+  input, select { font: inherit; padding: 7px 9px; border: 1px solid #bbb; border-radius: 6px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid #888; background: #fff; cursor: pointer; }
+  button.primary { background: #1f4b99; border-color: #1f4b99; color: #fff; }
+  .caption { font-size: 12px; color: #666; } p { margin: 0; }
+  .unsupported { border: 1px dashed #b3541e; color: #8a3d12; border-radius: 6px; padding: 8px 10px; font-size: 13px; background: #fff7f0; }
+  pre { background: #fff; border: 1px solid #d9d6cf; border-radius: 8px; padding: 10px; font-size: 12px; white-space: pre-wrap; margin: 6px 0 16px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #555; margin: 0; }
+</style>
+</head>
+<body>
+<main><div id="app">Loading the renderer…</div><div id="side"></div></main>
+<script type="module">
+import React from "https://esm.sh/react@19";
+import { createRoot } from "https://esm.sh/react-dom@19/client";
+
+/*__A2UI_MODULE__*/
+
+const MESSAGES = /*__MESSAGES__*/[];
+const h = React.createElement;
+
+function Node({ node, surface, onEdit, onPress }) {
+  const p = node.props, model = surface.dataModel;
+  const kids = node.children.map((c) => h(Node, { key: c.id, node: c, surface, onEdit, onPress }));
+  const text = (v) => { const r = resolve(v, model); return r == null ? "" : String(r); };
+  if (node.unsupported) {
+    return h("div", { className: "unsupported", "data-unsupported": node.type },
+      `This app cannot show a “${node.type}” component.`, ...kids);
+  }
+  switch (node.type) {
+    case "Card": return h("div", { className: "card" }, ...kids);
+    case "Column": return h("div", { className: "col" }, ...kids);
+    case "Row": return h("div", { className: "row" }, ...kids);
+    case "Divider": return h("hr");
+    case "Text": return h("p", { className: p.variant === "caption" ? "caption" : undefined }, text(p.text));
+    case "TextField":
+      return h("label", null, text(p.label), h("input", {
+        type: p.variant === "number" ? "number" : p.variant === "obscured" ? "password" : "text",
+        placeholder: text(p.placeholder), value: text(p.value), onChange: (e) => onEdit(p.value, e.target.value) }));
+    case "DateTimeInput": {
+      const type = p.enableDate && p.enableTime ? "datetime-local" : p.enableTime ? "time" : "date";
+      return h("label", null, text(p.label), h("input", { type, value: text(p.value), onChange: (e) => onEdit(p.value, e.target.value) }));
+    }
+    case "CheckBox":
+      return h("label", { className: "row" }, h("input", { type: "checkbox", checked: !!resolve(p.value, model),
+        onChange: (e) => onEdit(p.value, e.target.checked) }), text(p.label));
+    case "ChoicePicker": {
+      const chosen = resolve(p.value, model);
+      return h("label", null, text(p.label), h("select", { value: Array.isArray(chosen) ? chosen[0] ?? "" : chosen ?? "",
+        onChange: (e) => onEdit(p.value, [e.target.value]) },
+        h("option", { value: "" }, "…"), ...(p.options ?? []).map((o) => h("option", { key: o.value, value: o.value }, text(o.label)))));
+    }
+    case "Button": return h("button", { className: p.variant === "primary" ? "primary" : undefined, onClick: () => onPress(node.id) }, ...kids);
+    default: return null;
+  }
+}
+
+function App() {
+  const [state, setState] = React.useState(() => MESSAGES.reduce(apply, emptyState()));
+  const [sent, setSent] = React.useState([]);
+  const surfaces = Object.values(state.surfaces);
+  const problems = [...state.problems];
+  const drawn = surfaces.map((surface) => {
+    const { root, problems: found } = tree(surface);
+    problems.push(...found);
+    const onEdit = (binding, value) => setState((s) => edit(s, surface.id, binding, value));
+    const onPress = (id) => { const m = actionMessage(surface, id); if (m) setSent((log) => [...log, m]); };
+    return root ? h(Node, { key: surface.id, node: root, surface, onEdit, onPress }) : h("p", { key: surface.id }, "Waiting for a root component…");
+  });
+  return h(React.Fragment, null,
+    h("div", { id: "surfaces" }, ...drawn),
+    h("div", null,
+      h("h2", null, "Problems reported by the renderer"),
+      h("pre", { id: "problems" }, problems.length ? problems.map((p) => `${p.code}: ${p.detail}`).join("\n") : "none"),
+      h("h2", null, "Sent to the agent"),
+      h("pre", { id: "sent" }, sent.length ? sent.map((m) => JSON.stringify(m, null, 1)).join("\n") : "nothing yet; press a button")));
+}
+
+const side = document.getElementById("side"); side.remove();
+createRoot(document.getElementById("app")).render(h(App));
+document.querySelector("main").style.gridTemplateColumns = "1fr";
+document.getElementById("app").style.cssText = "display:grid;grid-template-columns:minmax(280px,420px) 1fr;gap:24px;align-items:start";
+</script>
+</body>
+</html>

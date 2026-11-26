@@ -1,0 +1,6 @@
+[project]
+name = "e13-code-as-action"
+version = "0.1.0"
+description = "browser-use 1.0 on a local scraping task. Kept apart from the other exercises because of its dependencies."
+requires-python = ">=3.11"
+dependencies = ["browser-use==1.0.8", "python-dotenv>=1.0"]

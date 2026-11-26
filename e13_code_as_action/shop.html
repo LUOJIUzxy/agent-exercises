@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Corner Shop price list</title></head>
+<body>
+  <h1>Corner Shop price list</h1>
+  <p>Prices include VAT. Items marked sold out cannot be ordered.</p>
+  <table id="prices">
+    <thead><tr><th>Item</th><th>Price</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Oat milk 1 l</td><td>€2.19</td><td>in stock</td></tr>
+      <tr><td>Rye bread</td><td>€3.40</td><td>in stock</td></tr>
+      <tr><td>Sea salt 500 g</td><td>€0.89</td><td>sold out</td></tr>
+      <tr><td>Olive oil 0.5 l</td><td>€7.95</td><td>in stock</td></tr>
+      <tr><td>Lentils 1 kg</td><td>€1.99</td><td>in stock</td></tr>
+      <tr><td>Dark chocolate</td><td>€1.49</td><td>in stock</td></tr>
+      <tr><td>Green tea 20 bags</td><td>€2.75</td><td>sold out</td></tr>
+      <tr><td>Tomato passata</td><td>€1.29</td><td>in stock</td></tr>
+    </tbody>
+  </table>
+  <button id="more" onclick="document.getElementById('extra').hidden=false">Show weekly offers</button>
+  <table id="extra" hidden>
+    <tbody>
+      <tr><td>Bananas 1 kg</td><td>€0.99</td><td>in stock</td></tr>
+      <tr><td>Espresso beans 250 g</td><td>€4.80</td><td>in stock</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>
