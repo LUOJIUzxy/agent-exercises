@@ -5,16 +5,17 @@ tests, and a `main()` that runs it once against a real model. Five more exercise
 same list were built into the tax agent instead (see the end).
 
 ```bash
-uv run pytest                          # 146 tests, no network
+uv run pytest                          # 165 tests, no network
 node --test e14_a2ui/a2ui.test.mjs     # 8 renderer tests
 uv run python -m e01_grepmem.grepmem   # any exercise's real-model run
 ```
 
-`harness.py` is the shared agent loop (about 180 lines): tools, a scripted model for tests,
-and a real model through the OpenAI Responses API. Real runs read the API key and model
-name from `../tax-agent/.env`; nothing is copied here. Set `EXERCISE_MODEL` to use another
-model. All real-run numbers below are from one run each on 26 November 2026, except
-exercise 17 and the memory-loss runs in exercise 07 (7 December 2026).
+`harness.py` is the shared agent loop (about 220 lines): tools, a scripted model for tests,
+a real model through the OpenAI Responses API, and an embeddings client. Real runs read the
+API key and model names from `../tax-agent/.env`; nothing is copied here. Set
+`EXERCISE_MODEL` or `EXERCISE_EMBEDDING_MODEL` to use other models. All real-run numbers below are from one run each on 26 November 2026, except
+exercise 17, the segment runs in exercise 02 and the memory-loss runs in exercise 07
+(7 December 2026).
 
 ## Memory and context
 
@@ -36,6 +37,31 @@ into a fixed token budget (400 here).
   A question with no answer in the log was declined rather than guessed.
 - **Weak spot:** relevance is plain word overlap. Common words ("the", "in") pulled seven
   unrelated filler entries into the view. A stop-word list or embeddings would fix that.
+- **Segments (`embed=...`):** after E2Mem (arXiv 2612.05645), without its training.
+  Neighbouring entries are grouped into a segment, cut where the similarity between
+  neighbours drops. The timeline gets one line per segment, and the entry that matches the
+  question brings the rest of its segment along.
+  - **Test log:** four topics of three entries each, then thirty lint runs. In each topic
+    the answer sits in an entry that shares no word with the question.
+
+  | View                                               | Right | Topics kept whole | Entries off the timeline | Prompt tokens |
+  | -------------------------------------------------- | ----- | ----------------- | ------------------------ | ------------- |
+  | Entry by entry (as before)                         | 0/4   | n/a               | 35                       | 1,088         |
+  | Segments from word counts (no network)             | 2/4   | 0 of 4            | 4                        | 1,127         |
+  | Segments from embeddings                           | 2/4   | 0 of 4            | 4                        | 1,127         |
+  | Segments from embeddings, cut-off lowered afterwards | 4/4 | 1 of 4            | 0                        | 1,424         |
+
+  - **What worked:** the thirty near-identical lint runs became one timeline line, with
+    either embedder. That freed room to list the topic entries, and two answers were read
+    straight off the timeline.
+  - **What did not:** the topics were not found. With `text-embedding-3-small`, neighbours
+    inside a topic scored 0.17 to 0.55 and neighbours across topics 0.16 to 0.32, so no
+    cut-off separates them. Short log entries on one topic are not reliably more alike
+    than entries on different topics.
+  - **The 4/4 row is not evidence:** I lowered the cut-off after seeing the similarities.
+    It merged two topics into one six-entry segment and still missed a third.
+  - **Limits:** one run each, "right" is a keyword check, and the log was built to be hard
+    for word overlap. Embedding the 42 entries took 663 tokens, once.
 
 ### 03 Prune in batches (`e03_prune_in_batches`)
 

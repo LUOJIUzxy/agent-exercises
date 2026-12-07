@@ -141,6 +141,29 @@ class OpenAIModel:
         return Reply(text=response.output_text or "", calls=calls, usage=usage)
 
 
+class OpenAIEmbeddings:
+    """Texts to vectors through the embeddings API. `tokens` adds up what was sent.
+
+    The model comes from EXERCISE_EMBEDDING_MODEL, else from EMBEDDING_MODEL in the tax agent's .env.
+    """
+
+    def __init__(self, model: str | None = None) -> None:
+        from dotenv import dotenv_values
+        from openai import OpenAI
+
+        neighbour = dotenv_values(Path(__file__).resolve().parent.parent / "tax-agent" / ".env")
+        self.model = model or os.environ.get("EXERCISE_EMBEDDING_MODEL") or neighbour.get("EMBEDDING_MODEL") or ""
+        if not self.model:
+            raise RuntimeError("Set EXERCISE_EMBEDDING_MODEL to embed with a real model.")
+        self.client = OpenAI(api_key=_credentials()[0])
+        self.tokens = 0
+
+    def __call__(self, texts: Sequence[str]) -> list[list[float]]:
+        response = self.client.embeddings.create(model=self.model, input=list(texts))
+        self.tokens += response.usage.total_tokens
+        return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
+
+
 def assistant_message(reply: Reply) -> dict[str, Any]:
     message: dict[str, Any] = {"role": "assistant", "content": reply.text}
     if reply.calls:
