@@ -9,7 +9,14 @@ entry. Agents take turns; on its turn an agent reads the log and appends to it.
     verdict  verifier: pass or fail for a result, checked independently
     done     coordinator: the final answer, only once every task has passed
 
-    uv run python -m e07_mini_swarm.swarm      # real-model run
+Faults can be injected to see what the swarm survives: an agent forgetting its own
+conversation, an agent dying in the middle of an append, and the log losing its newest entries.
+
+    uv run python -m e07_mini_swarm.swarm          # real-model run
+Agents can also be given private notes: facts only they hold, which a fault can destroy.
+
+    uv run python -m e07_mini_swarm.memory_loss    # the same job under four faults
+    uv run python -m e07_mini_swarm.only_copy      # a job whose facts exist in one memory
 """
 
 from __future__ import annotations
@@ -18,6 +25,8 @@ import ast
 import hashlib
 import json
 import operator
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +76,52 @@ class Log:
             previous = entry["hash"]
         return True
 
+    def head(self) -> tuple[int, str]:
+        """The newest entry's number and hash: enough to tell later whether the log still holds it."""
+        entries = self.entries()
+        return (entries[-1]["seq"], entries[-1]["hash"]) if entries else (0, GENESIS)
+
+    def extends(self, head: tuple[int, str]) -> bool:
+        """Whether the log still contains the entry a remembered head points at."""
+        seq, digest = head
+        entries = self.entries()
+        return seq == 0 or (len(entries) >= seq and entries[seq - 1]["hash"] == digest)
+
+    def lose_tail(self, count: int) -> None:
+        """Fault injection: the newest `count` entries vanish, as after a crash before they reached disk."""
+        kept = self.entries()[: max(len(self.entries()) - count, 0)]
+        self.path.write_text("".join(json.dumps(e) + "\n" for e in kept), encoding="utf-8")
+
+
+class Died(BaseException):
+    """An agent's process ended mid-turn. Not an Exception, so the agent loop does not swallow it."""
+
+
+@dataclass
+class Fault:
+    """Something that goes wrong just before `role` takes its turn in `round`."""
+
+    round: int
+    role: str
+    forget: tuple[str, ...] = ()  # these agents lose their own conversation and keep only their brief
+    lose_from: str = ""  # the log loses its tail, starting at the first entry of this kind
+    crash: bool = False  # `role` dies on its first append this turn: nothing is written, and it forgets
+
+    def strike(self, log: Log, forget: Any) -> str:
+        """Apply the fault and describe what happened."""
+        parts = []
+        if self.lose_from:
+            entries = log.entries()
+            first = next((i for i, e in enumerate(entries) if e["kind"] == self.lose_from), len(entries))
+            log.lose_tail(len(entries) - first)
+            parts.append(f"the log lost its last {len(entries) - first} entries")
+        for role in self.forget:
+            forget(role)
+            parts.append(f"{role} forgot everything")
+        if self.crash:
+            parts.append(f"{self.role} died while appending and forgot everything")
+        return f"round {self.round}, at {self.role}'s turn: " + "; ".join(parts)
+
 
 def calculate_exactly(expression: str) -> str:
     """Arithmetic on numbers only: + - * / ** and brackets."""
@@ -84,7 +139,7 @@ def calculate_exactly(expression: str) -> str:
     return str(int(result) if float(result).is_integer() else result)
 
 
-def tools_for(role: str, log: Log) -> list[Tool]:
+def tools_for(role: str, log: Log, dies_on_append: bool = False) -> list[Tool]:
     @tool("Read the whole shared log.")
     def read_log() -> str:
         lines = [f"#{e['seq']} {e['from']} {e['kind']} [{e['task']}]: {e['text']}" for e in log.entries()]
@@ -99,6 +154,8 @@ def tools_for(role: str, log: Log) -> list[Tool]:
         text="string",
     )
     def append(kind: str, task: str, text: str) -> str:
+        if dies_on_append:
+            raise Died(role)
         return f"appended as #{log.append(role, kind, task, text)['seq']}"
 
     @tool("Evaluate an arithmetic expression exactly.", expression="string")
@@ -130,22 +187,67 @@ BRIEF = {
 SHARED = " The log is the only thing you share with the others. If there is nothing for you to do, reply 'nothing to do'."
 
 
-def swarm(models: dict[str, Any], job: str, log: Log, max_rounds: int = 5) -> dict[str, Any]:
-    histories = {}
+# Added to the briefs only when agents hold private notes, so runs without notes are unchanged.
+FACT_RULES = {
+    "coordinator": (
+        " Some facts the job needs are held in the workers' private notes. Ask for each fact in "
+        "its own task. If a worker's result starts with 'unknown', append a new 'task' entry with "
+        "the same task id asking the other worker for that fact. If both workers have reported "
+        "'unknown' for a fact, append a 'done' entry whose text starts with 'INSUFFICIENT EVIDENCE' "
+        "and names the missing fact. Never fill in a missing fact yourself."
+    ),
+    "worker": (
+        " You may hold private notes. If a task asks for a fact you do not know, append a "
+        "'result' entry whose text starts with 'unknown'. Never guess a fact. A task that waits for "
+        "other tasks is yours to do as soon as each of those has a result with a pass verdict in "
+        "the log; 'pass (unchecked)' counts as a pass."
+    ),
+    "verifier": (
+        " A result that reports a fact from private notes cannot be recomputed: give it the "
+        "verdict 'pass (unchecked)' unless something you know contradicts it. Append no verdict "
+        "for a result that starts with 'unknown'."
+    ),
+}
+
+
+def swarm(
+    models: dict[str, Any],
+    job: str,
+    log: Log,
+    max_rounds: int = 5,
+    faults: Sequence[Fault] = (),
+    notes: dict[str, list[str]] | None = None,
+) -> dict[str, Any]:
+    """Run the swarm. `notes` gives some agents facts that exist only in their own memory."""
+    histories: dict[str, list[dict[str, Any]]] = {}
+
+    def forget(role: str) -> None:
+        kind = "worker" if role.startswith("worker") else role
+        brief = BRIEF[kind].format(role=role) + SHARED + (FACT_RULES[kind] if notes else "")
+        histories[role] = [{"role": "system", "content": brief}]
+
     for role in ROLES:
-        brief = BRIEF["worker"].format(role=role) if role.startswith("worker") else BRIEF[role]
-        histories[role] = [{"role": "system", "content": brief + SHARED}]
+        forget(role)
+        if notes and notes.get(role):
+            held = "\n".join(f"- {note}" for note in notes[role])
+            histories[role].append({"role": "user", "content": f"Private notes, held only by you:\n{held}"})
+    struck: list[str] = []
     rounds = 0
     while rounds < max_rounds and not any(e["kind"] == "done" for e in log.entries()):
         rounds += 1
         for role in ROLES:
+            now = [f for f in faults if (f.round, f.role) == (rounds, role)]
+            struck += [f.strike(log, forget) for f in now]
             prompt = f"Round {rounds}. The job: {job}" if role == "coordinator" else f"Round {rounds}, your turn."
             histories[role].append({"role": "user", "content": prompt})
-            run(models[role], histories[role], tools_for(role, log), max_steps=10)
+            try:
+                run(models[role], histories[role], tools_for(role, log, any(f.crash for f in now)), max_steps=10)
+            except Died:
+                forget(role)
             if any(e["kind"] == "done" for e in log.entries()):
                 break
     done = next((e["text"] for e in log.entries() if e["kind"] == "done"), None)
-    return {"done": done, "rounds": rounds, "entries": log.entries(), "intact": log.intact()}
+    return {"done": done, "rounds": rounds, "entries": log.entries(), "intact": log.intact(), "faults": struck}
 
 
 def main() -> None:

@@ -5,7 +5,7 @@ tests, and a `main()` that runs it once against a real model. Five more exercise
 same list were built into the tax agent instead (see the end).
 
 ```bash
-uv run pytest                          # 125 tests, no network
+uv run pytest                          # 144 tests, no network
 node --test e14_a2ui/a2ui.test.mjs     # 8 renderer tests
 uv run python -m e01_grepmem.grepmem   # any exercise's real-model run
 ```
@@ -14,7 +14,7 @@ uv run python -m e01_grepmem.grepmem   # any exercise's real-model run
 and a real model through the OpenAI Responses API. Real runs read the API key and model
 name from `../tax-agent/.env`; nothing is copied here. Set `EXERCISE_MODEL` to use another
 model. All real-run numbers below are from one run each on 26 November 2026, except
-exercise 17 (7 December 2026).
+exercise 17 and the memory-loss runs in exercise 07 (7 December 2026).
 
 ## Memory and context
 
@@ -134,6 +134,53 @@ Each role may append only its own kinds of entry.
   calls.
 - **Tested:** a failed verdict leads to a new task entry and a retry; rewriting or removing
   a log line breaks the chain.
+- **Memory loss (`memory_loss.py`):** prompted by CORE-MAS (arXiv 2612.07503). The same job,
+  run under three faults:
+
+  | Fault                                                           | Right | Rounds | Model calls | Prompt tokens |
+  | --------------------------------------------------------------- | ----- | ------ | ----------- | ------------- |
+  | None                                                            | yes   | 2      | 19          | 7,479         |
+  | Worker-1 dies while appending its result and forgets everything | yes   | 3      | 29          | 12,576        |
+  | The log loses both results and both verdicts before round 2     | yes   | 3      | 34          | 16,604        |
+  | The same loss, and worker-1 also forgets everything             | yes   | 3      | 34          | 16,125        |
+
+  - **Takeaway:** no fault cost the answer. Each cost one extra round, 1.5 to 1.8 times the
+    model calls and 1.7 to 2.2 times the prompt tokens.
+  - **Stale memory did no harm:** agents that remembered writing the lost entries read the
+    log again and wrote them again. Wiping worker-1's memory as well changed nothing.
+  - **The loss leaves no trace:** a log that lost its newest entries is still a valid chain,
+    and the finished log has the same seven entries as the run with no fault. A remembered
+    head (`Log.extends`) does notice; the agents do not use it.
+  - **Limit:** every lost entry could be recomputed from its task entry, and the coordinator
+    is told the job again each round. Nothing here exists only in one memory, which is the
+    case CORE-MAS is about. One run each.
+
+- **A fact in only one memory (`only_copy.py`):** the job needs a weight and a price that
+  are in the two workers' private notes. A fault can destroy a note before it reaches the
+  log, or destroy both the note and the log entry that copied it.
+
+  | Copies and fault                                               | Ended            | Rounds | Model calls | Prompt tokens |
+  | -------------------------------------------------------------- | ---------------- | ------ | ----------- | ------------- |
+  | One copy of each fact, no fault                                | right            | 3      | 29          | 17,345        |
+  | One copy, worker-1 forgets before its first turn               | admitted the gap | 3      | 25          | 16,166        |
+  | One copy, posted; then the log loses it and worker-1 forgets   | admitted the gap | 4      | 40          | 27,181        |
+  | Two copies, worker-1 forgets before its first turn             | right            | 4      | 41          | 30,000        |
+
+  - **Takeaway:** with one copy, losing it ends the job. Both times the swarm answered
+    "INSUFFICIENT EVIDENCE" and did not produce a number. A second copy in the other
+    worker's notes saved the job at the cost of one extra round.
+  - **A copy nobody planned went unused:** in the third run the weight was still in the
+    conversation memory of worker-2 and the verifier, who had read the log entry before it
+    was lost (confirmed in a recorded re-run). Asked to check its notes, worker-2 answered
+    "unknown". The protocol never asks whether anyone has seen the fact. Whether such a
+    copy should be trusted is open: nothing proves it was ever in the log.
+  - **A stall with no fault:** at first the clean run never finished (2 of 2 runs). The
+    coordinator posted the calculation task before its inputs existed, worker-1 called it
+    pending, and then answered "nothing to do" in every later round. One sentence added to
+    the workers' rules fixed it: 4 of 4 clean runs then finished, 3 of them with the task
+    posted early.
+  - **Limits:** one run per fault. The verifier cannot check a fact from someone's notes
+    ("pass (unchecked)"), so a wrong note would pass.
 
 ### 08 Find, then prove (`e08_find_then_prove`)
 
