@@ -1,11 +1,11 @@
 # Agent exercises
 
-Sixteen small exercises on agent harness design. Each is one folder with the code, its
-tests, and a `main()` that runs it once against a real model. Four more exercises from the
+Seventeen small exercises on agent harness design. Each is one folder with the code, its
+tests, and a `main()` that runs it once against a real model. Five more exercises from the
 same list were built into the tax agent instead (see the end).
 
 ```bash
-uv run pytest                          # 100 tests, no network
+uv run pytest                          # 125 tests, no network
 node --test e14_a2ui/a2ui.test.mjs     # 8 renderer tests
 uv run python -m e01_grepmem.grepmem   # any exercise's real-model run
 ```
@@ -13,7 +13,8 @@ uv run python -m e01_grepmem.grepmem   # any exercise's real-model run
 `harness.py` is the shared agent loop (about 180 lines): tools, a scripted model for tests,
 and a real model through the OpenAI Responses API. Real runs read the API key and model
 name from `../tax-agent/.env`; nothing is copied here. Set `EXERCISE_MODEL` to use another
-model. All real-run numbers below are from one run each on 26 November 2026.
+model. All real-run numbers below are from one run each on 26 November 2026, except
+exercise 17 (7 December 2026).
 
 ## Memory and context
 
@@ -55,6 +56,44 @@ into a fixed token budget (400 here).
 - **Takeaway:** batching sends more tokens but far fewer at full price. If cached tokens
   cost half, the two strategies cost the same in the simulation; at a tenth, batching is a
   third cheaper, and the model keeps more context either way.
+
+### 17 Drill-down memory (`e17_drill_down`)
+
+After DrillMem (arXiv 2612.06747), moved from robot video to an agent's tool log. Each event
+is stored at three levels: a one-line summary, a record of key fields, and the raw output.
+
+- A _driller_ model sees only the summaries that share words with the question. It can
+  search for more summaries and open at most 4 records or raw outputs.
+- What it opened is packed into one evidence packet of at most 1,200 tokens.
+- A _planner_ model answers from that packet in a single call and never sees the drilling.
+
+- **Real run, four questions** (the answer is in a summary, in a record, in raw output, and
+  spread over two events):
+
+  | Log                            | Setup          | Right | Model calls | Prompt tokens |
+  | ------------------------------ | -------------- | ----- | ----------- | ------------- |
+  | 30 events (4,364 raw tokens)   | Summaries only | 1/4   | 4           | 1,289         |
+  |                                | Full context   | 4/4   | 4           | 18,985        |
+  |                                | Drill-down     | 4/4   | 12          | 4,330         |
+  | 120 events (10,688 raw tokens) | Summaries only | 1/4   | 4           | 4,889         |
+  |                                | Full context   | 4/4   | 4           | 48,601        |
+  |                                | Drill-down     | 4/4   | 13          | 4,885         |
+
+- **Takeaway:** drill-down's token use stayed almost flat as the log grew, while full
+  context grew with it. At 120 events drill-down used about a tenth of full context's
+  prompt tokens, for three times the model calls.
+- **It went only as deep as needed:** no opens for the summary question, one record for the
+  record question, and the record then the raw output for the raw question.
+- **Weak spot:** asked why search was rolled back, the driller stopped at the two records
+  ("readiness probe timeout"). Full context also gave the cause that is only in the raw
+  output (index warm-up incomplete). Both count as right here, but the drill-down answer is
+  shallower.
+- **Limits of this run:** one model did both jobs, so the extra calls were full-price; the
+  paper drills with a small 4B model. Latency was not measured. "Right" is a keyword check
+  on the answer.
+- Summaries are chosen by word overlap after dropping common words, which fixes the weak
+  spot in exercise 02. Ties go to the newest event, so in the longer log routine health
+  checks pushed an older related event out of the first listing.
 
 ## Long-running agents and recovery
 
