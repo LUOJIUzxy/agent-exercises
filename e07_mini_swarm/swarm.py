@@ -209,6 +209,31 @@ FACT_RULES = {
     ),
 }
 
+# Added on top of the fact rules when recall is on: before giving up on a fact, the coordinator
+# asks whether anyone remembers seeing it in the log, and the verifier must have seen it too.
+RECALL_RULES = {
+    "coordinator": (
+        " Before giving up on a fact, ask once whether anyone has seen it: when both workers have "
+        "reported 'unknown', append a 'task' entry with the same task id addressed to anyone, "
+        "asking every agent that remembers seeing the fact in the log to report it as a sighting. "
+        "If a sighting gets a pass verdict, carry on with that value and say in the 'done' text "
+        "that it was recovered from memory of a lost log entry. A failed sighting is not retried: "
+        "if no sighting passes, append the 'INSUFFICIENT EVIDENCE' entry."
+    ),
+    "worker": (
+        " A fact you only remember seeing in the log is a sighting, not a note. Report a sighting "
+        "only for a task addressed to anyone that asks who has seen the fact: append a 'result' "
+        "entry with the value and where you saw it, like '<value> (sighting: entry #N from "
+        "<agent>)'. If you never saw it, append 'unknown'. Never report a sighting you do not "
+        "actually remember."
+    ),
+    "verifier": (
+        " A result marked as a sighting is a memory of a log entry that may no longer exist. Give "
+        "it 'pass (corroborated)' only if you yourself remember seeing the same value in the log; "
+        "otherwise give it 'fail (not corroborated)'."
+    ),
+}
+
 
 def swarm(
     models: dict[str, Any],
@@ -217,13 +242,18 @@ def swarm(
     max_rounds: int = 5,
     faults: Sequence[Fault] = (),
     notes: dict[str, list[str]] | None = None,
+    recall: bool = False,
 ) -> dict[str, Any]:
-    """Run the swarm. `notes` gives some agents facts that exist only in their own memory."""
+    """Run the swarm. `notes` gives some agents facts that exist only in their own memory.
+
+    `recall` adds a last step before giving up on a lost fact: ask who remembers seeing it.
+    """
     histories: dict[str, list[dict[str, Any]]] = {}
 
     def forget(role: str) -> None:
         kind = "worker" if role.startswith("worker") else role
         brief = BRIEF[kind].format(role=role) + SHARED + (FACT_RULES[kind] if notes else "")
+        brief += RECALL_RULES[kind] if recall else ""
         histories[role] = [{"role": "system", "content": brief}]
 
     for role in ROLES:

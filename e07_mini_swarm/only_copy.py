@@ -11,7 +11,16 @@ that a task survives one agent losing its memory.
     3. one copy, posted to the log; then the log loses it and worker-1 forgets
     4. two copies (each worker also holds the other's fact), worker-1 forgets before its first turn
 
-    uv run python -m e07_mini_swarm.only_copy
+Three more runs add a recall step: before giving up, the coordinator asks whether anyone
+remembers seeing the fact in the log, and the verifier passes a sighting only if it saw
+the same value itself.
+
+    5. as 3, with recall: worker-2 and the verifier both read the entry before it was lost
+    6. as 2, with recall: the fact never reached the log, so nobody can have seen it
+    7. with recall, the entry is lost before the verifier reads it: only worker-2 saw it
+
+    uv run python -m e07_mini_swarm.only_copy          # all seven
+    uv run python -m e07_mini_swarm.only_copy 5 6 7    # only these
 """
 
 from __future__ import annotations
@@ -34,12 +43,18 @@ ONE_COPY = {"worker-1": [WEIGHT], "worker-2": [PRICE]}
 TWO_COPIES = {"worker-1": [WEIGHT, PRICE], "worker-2": [PRICE, WEIGHT]}
 FORGETS_FIRST = Fault(round=1, role="worker-1", forget=("worker-1",))
 
-SCENARIOS: list[tuple[str, dict[str, list[str]], list[Fault]]] = [
-    ("one copy, no fault", ONE_COPY, []),
-    ("one copy, worker-1 forgets before its first turn", ONE_COPY, [FORGETS_FIRST]),
-    ("one copy, then the log loses it and worker-1 forgets", ONE_COPY,
-     [Fault(round=2, role="coordinator", lose_from="result", forget=("worker-1",))]),
-    ("two copies, worker-1 forgets before its first turn", TWO_COPIES, [FORGETS_FIRST]),
+LOST_AFTER_ALL_READ = Fault(round=2, role="coordinator", lose_from="result", forget=("worker-1",))
+LOST_BEFORE_VERIFIER_READS = Fault(round=1, role="verifier", lose_from="result", forget=("worker-1",))
+
+# name, notes, faults, recall
+SCENARIOS: list[tuple[str, dict[str, list[str]], list[Fault], bool]] = [
+    ("one copy, no fault", ONE_COPY, [], False),
+    ("one copy, worker-1 forgets before its first turn", ONE_COPY, [FORGETS_FIRST], False),
+    ("one copy, then the log loses it and worker-1 forgets", ONE_COPY, [LOST_AFTER_ALL_READ], False),
+    ("two copies, worker-1 forgets before its first turn", TWO_COPIES, [FORGETS_FIRST], False),
+    ("recall: lost after worker-2 and the verifier read it", ONE_COPY, [LOST_AFTER_ALL_READ], True),
+    ("recall: never reached the log", ONE_COPY, [FORGETS_FIRST], True),
+    ("recall: lost before the verifier read it", ONE_COPY, [LOST_BEFORE_VERIFIER_READS], True),
 ]
 
 
@@ -53,13 +68,16 @@ def outcome(done: str | None, expected: str) -> str:
 
 
 def main() -> None:
+    import sys
+
     from harness import OpenAIModel
 
+    chosen = [int(n) - 1 for n in sys.argv[1:]] or range(len(SCENARIOS))
     rows = []
-    for name, notes, faults in SCENARIOS:
+    for name, notes, faults, recall in (SCENARIOS[i] for i in chosen):
         models = {role: OpenAIModel() for role in ROLES}
         log = Log(Path(tempfile.mkdtemp()) / "log.jsonl")
-        result = swarm(models, JOB, log, max_rounds=8, faults=faults, notes=notes)
+        result = swarm(models, JOB, log, max_rounds=8, faults=faults, notes=notes, recall=recall)
         print(f"\n===== {name} =====")
         for fault in result["faults"]:
             print("fault:", fault)

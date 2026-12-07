@@ -1,6 +1,6 @@
 import pytest
 
-from harness import Scripted
+from harness import Reply, Scripted, call
 from e07_mini_swarm.only_copy import outcome
 from e07_mini_swarm.swarm import ROLES, Fault, Log, swarm
 
@@ -84,3 +84,42 @@ def test_workers_are_told_when_a_task_that_waits_on_other_tasks_may_be_done(log)
 )
 def test_a_run_ends_right_or_admitting_the_gap_or_with_a_made_up_answer(done, expected):
     assert outcome(done, "1605") == expected
+
+
+# --- asking whether anyone has seen a lost fact -------------------------------------------
+
+
+def says(kind: str, task: str, text: str) -> Reply:
+    return Reply(calls=[call("append", kind=kind, task=task, text=text)])
+
+
+def test_the_recall_rules_are_added_only_when_recall_is_on(tmp_path):
+    noted, recalling = idle(1), idle(1)
+
+    swarm(noted, "a job", Log(tmp_path / "noted.jsonl"), max_rounds=1, notes=NOTES)
+    swarm(recalling, "a job", Log(tmp_path / "recalling.jsonl"), max_rounds=1, notes=NOTES, recall=True)
+
+    for role in ROLES:
+        assert brief(recalling[role]).startswith(brief(noted[role]))
+        assert "sighting" not in brief(noted[role])
+    assert "addressed to anyone" in brief(recalling["coordinator"])
+    assert "sighting: entry #N" in brief(recalling["worker-2"])
+    assert "pass (corroborated)" in brief(recalling["verifier"]) and "fail (not corroborated)" in brief(recalling["verifier"])
+
+
+def test_an_agent_that_read_an_entry_before_it_was_lost_still_remembers_it(log):
+    """What the recall step relies on: reading the log leaves a copy in the reader's own memory."""
+    reads = Reply(calls=[call("read_log")])
+    models = {
+        "coordinator": Scripted(says("task", "T1", "worker-1: report the weight"), "Posted.", "Waiting."),
+        "worker-1": Scripted(says("result", "T1", "412"), "Posted.", says("result", "T1", "unknown"), "Posted."),
+        "worker-2": Scripted(reads, "nothing to do", reads, "nothing to do"),
+        "verifier": Scripted(says("verdict", "T1", "pass (unchecked)"), "Checked.", "nothing to do"),
+    }
+    fault = Fault(round=2, role="coordinator", lose_from="result", forget=("worker-1",))
+
+    swarm(models, "a job", log, max_rounds=2, notes=NOTES, recall=True, faults=[fault])
+
+    first_read, second_read = [m["content"] for m in models["worker-2"].seen[-1] if m["role"] == "tool"]
+    assert "#2 worker-1 result [T1]: 412" in first_read
+    assert "412" not in second_read and "#2 worker-1 result [T1]: unknown" in second_read

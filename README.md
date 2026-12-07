@@ -5,7 +5,7 @@ tests, and a `main()` that runs it once against a real model. Five more exercise
 same list were built into the tax agent instead (see the end).
 
 ```bash
-uv run pytest                          # 144 tests, no network
+uv run pytest                          # 146 tests, no network
 node --test e14_a2ui/a2ui.test.mjs     # 8 renderer tests
 uv run python -m e01_grepmem.grepmem   # any exercise's real-model run
 ```
@@ -181,6 +181,31 @@ Each role may append only its own kinds of entry.
     posted early.
   - **Limits:** one run per fault. The verifier cannot check a fact from someone's notes
     ("pass (unchecked)"), so a wrong note would pass.
+
+- **Asking whether anyone has seen the fact (`recall=True`):** before giving up, the
+  coordinator posts a task addressed to anyone. An agent that remembers the fact from an
+  earlier read of the log reports a _sighting_ with the entry it came from. The verifier
+  passes a sighting only if it saw the same value itself; that rule is my choice.
+
+  | Fault, with recall on                                         | Ended            | Rounds | Model calls | Prompt tokens |
+  | ------------------------------------------------------------- | ---------------- | ------ | ----------- | ------------- |
+  | Lost after worker-2 and the verifier had read it              | right            | 6      | 63          | 67,428        |
+  | Never reached the log (worker-1 forgot before its first turn) | admitted the gap | 4      | 36          | 31,658        |
+  | Lost before the verifier read it (only worker-2 saw it)       | admitted the gap | 5      | 47          | 37,542        |
+
+  - **Takeaway:** the unplanned copy now saves the job. Worker-2 reported "412 (sighting:
+    entry #4 from worker-1)", the verifier corroborated it, and the final answer says the
+    weight was recovered from memory of a lost entry. Without recall the same fault ended
+    in "INSUFFICIENT EVIDENCE".
+  - **Nobody invented a sighting:** when the fact had never been in the log, both workers
+    answered "unknown" and the swarm admitted the gap, one round later than without recall.
+  - **One witness is not enough:** when only worker-2 had seen the entry, its sighting was
+    correct but the verifier failed it as not corroborated. The rule gives up a
+    recoverable answer in exchange for never acting on a single agent's memory.
+  - **Cost:** the recovered run took 63 model calls and 67,428 prompt tokens, against 29
+    and 17,345 for the run with no fault.
+  - **Limits:** one run each. Corroboration is the verifier's word about its own memory,
+    and all agents are the same model, so two witnesses are not independent.
 
 ### 08 Find, then prove (`e08_find_then_prove`)
 
